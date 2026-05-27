@@ -363,7 +363,7 @@ class TypedValueGenerator {
         if (isEnum || isPrimitiveAlias)
             stmt = CodeBlock.of("$T.allocate($T.get$LValues($L), $L, $L)",
                     ClassNames.INTEROP,
-                    isEnum ? ClassNames.INTEROP : elemType.typeName(),
+                    isEnum ? ClassNames.INTEROP : ClassNames.ALIAS,
                     primitiveClassName,
                     identifier,
                     array.zeroTerminated(),
