@@ -53,14 +53,42 @@ public class MethodGenerator {
 
     public static String getName(Callable func) {
         String name = func.name();
+        // Strip "new_" from named constructors
         if (name.startsWith("new_") && func instanceof Constructor c && c.isNamed())
             name = name.substring(4);
+
+        // Strip "new_" from functions that start with "new_for_" etc
+        else if ((name.startsWith("new_for_")
+                    || name.startsWith("new_with_")
+                    || name.startsWith("new_build_")
+                    || name.startsWith("new_take")
+                    || name.startsWith("new_from_"))
+                && func instanceof Function && returnsEnclosingType(func))
+            name = name.substring(4);
+
         return toJavaIdentifier(name);
     }
 
+    private static boolean returnsEnclosingType(Callable func) {
+        if (func instanceof Constructor)
+            return true;
+
+        if (func.returnValue() instanceof ReturnValue rv
+                && rv.anyType() instanceof Type t
+                && func.parent().equals(t.lookup()))
+            return true;
+
+        if (func.callableAttrs().finishFunc() != null) {
+            String cIdentifier = func.callableAttrs().finishFunc();
+            if (func.namespace().parent().lookupCIdentifier(cIdentifier) instanceof Callable finishFunc)
+                return returnsEnclosingType(finishFunc);
+        }
+
+        return false;
+    }
+
     public static boolean isGeneric(Callable func) {
-        return func.parent() instanceof RegisteredType rt
-                && rt.generic();
+        return func.parent() instanceof RegisteredType rt && rt.generic();
     }
 
     public MethodGenerator(Callable func, String name) {
@@ -322,9 +350,9 @@ public class MethodGenerator {
         Predicate<Node> predicate = n -> n instanceof Type t && t.isLong();
         if (func.deepMatch(predicate, Callback.class)) {
             builder.beginControlFlow("if ($T.longAsInt())", ClassNames.INTEROP);
-            functionNameInvocation(false);
-            builder.nextControlFlow("else");
             functionNameInvocation(true);
+            builder.nextControlFlow("else");
+            functionNameInvocation(false);
             builder.endControlFlow();
         } else {
             functionNameInvocation(false);
@@ -336,13 +364,13 @@ public class MethodGenerator {
         var invoke = CodeBlock.builder();
         var returnType = func.returnValue().anyType();
         if (!returnType.isVoid()) {
-            if (longAsInt && returnType instanceof Type t && t.isLong()) {
+            if (!longAsInt && returnType instanceof Type t && t.isLong()) {
                 // First cast to long, this is used by the MethodHandle to
                 // determine the return type. Then cast to int, because that is
                 // returned to the caller.
                 invoke.add("_result = (int) (long) ");
             } else {
-                invoke.add("_result = ($T) ", getCarrierTypeName(func.returnValue().anyType(), false));
+                invoke.add("_result = ($T) ", getCarrierTypeName(func.returnValue().anyType(), longAsInt));
             }
         }
 
@@ -350,7 +378,7 @@ public class MethodGenerator {
         invoke.add("$T.$L.invokeExact($Z$L)",
                 ((RegisteredType) func.parent()).helperClass(),
                 func.callableAttrs().cIdentifier(),
-                generator.marshalParameters(longAsInt));
+                generator.marshalParameters(!longAsInt));
 
         builder.addStatement(invoke.build());
 
@@ -399,19 +427,19 @@ public class MethodGenerator {
         var invoke = CodeBlock.builder();
         var returnType = returnValue.anyType();
         if (!returnType.isVoid()) {
-            if (longAsInt && returnType instanceof Type t && t.isLong()) {
+            if (!longAsInt && returnType instanceof Type t && t.isLong()) {
                 // First cast to long, this is used by the MethodHandle to
                 // determine the return type. Then cast to int, because that is
                 // returned to the caller.
                 invoke.add("_result = (int) (long) ");
             } else {
-                invoke.add("_result = ($T) ", getCarrierTypeName(returnValue.anyType(), false));
+                invoke.add("_result = ($T) ", getCarrierTypeName(returnValue.anyType(), longAsInt));
             }
         }
 
         // Function pointer invocation
         invoke.add("$T.downcallHandle(_func, _fdesc)$Z.invokeExact($Z$L)",
-                        ClassNames.INTEROP, generator.marshalParameters(longAsInt));
+                        ClassNames.INTEROP, generator.marshalParameters(!longAsInt));
 
         builder.addStatement(invoke.build());
     }
